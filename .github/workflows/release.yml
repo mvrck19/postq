@@ -112,6 +112,7 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.41.4'
           channel: stable
           cache: true
 
@@ -119,7 +120,7 @@ jobs:
         run: flutter pub get
 
       - name: Build Android ARM64 APK
-        run: flutter build apk --release --target-platform android-arm64 --android-skip-build-dependency-validation
+        run: flutter build apk --release --target-platform android-arm64
 
       - name: Package Android APK
         run: |
