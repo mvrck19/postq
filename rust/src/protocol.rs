@@ -7,18 +7,24 @@ pub const POSTQ_ALPN: &[u8] = b"postq/mls/1";
 /// Maximum wire frame size (16 MiB) to accommodate voice notes safely.
 pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 
-/// A self-contained invite bundle that can be encoded into a QR code or link.
+/// A compact invite bundle (display name + Iroh address only) so QR codes stay tiny and easy to scan.
+/// The post-quantum OpenMLS KeyPackage is exchanged live over the Iroh connection during pairing.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InviteBundle {
     pub display_name: String,
     pub endpoint_addr: iroh::EndpointAddr,
-    pub key_package_bytes: Vec<u8>,
 }
 
 /// Wire-level frames exchanged over an Iroh P2P stream.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum WireMessage {
-    /// Sent by the peer who accepts an invite to establish the 1-on-1 MLS group.
+    /// Sent by the peer who scans/pastes an invite: includes their fresh PQ OpenMLS KeyPackage.
+    PairRequest {
+        sender_name: String,
+        sender_addr: iroh::EndpointAddr,
+        key_package_bytes: Vec<u8>,
+    },
+    /// Sent back on the same bidirectional stream: establishes the 1-on-1 PQ OpenMLS group.
     PairWelcome {
         sender_name: String,
         sender_addr: iroh::EndpointAddr,

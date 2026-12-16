@@ -85,26 +85,20 @@ impl PostQNode {
         self.inner.events_tx.subscribe()
     }
 
-    /// Generate a shareable invite string (for QR code or link) containing our
-    /// Iroh address and a fresh post-quantum OpenMLS KeyPackage.
+    /// Generate a compact, reusable shareable invite string (for QR code or link)
+    /// containing only our display name and Iroh address.
     pub fn create_invite_code(&self) -> Result<String> {
-        let kp_bytes = {
-            let mls = self.inner.mls.lock().map_err(|_| anyhow!("mls lock poisoned"))?;
-            mls.create_key_package_bytes()?
-        };
-
         let bundle = InviteBundle {
             display_name: self.inner.display_name.clone(),
             endpoint_addr: self.inner.endpoint.addr(),
-            key_package_bytes: kp_bytes,
         };
 
         let json = serde_json::to_vec(&bundle).context("serialize InviteBundle")?;
         Ok(format!("{INVITE_PREFIX}{}", URL_SAFE_NO_PAD.encode(json)))
     }
 
-    /// Accept a friend's invite code: creates a post-quantum MLS group, connects via Iroh,
-    /// sends the Welcome message, and persists the contact.
+    /// Accept a friend's invite code: connects over Iroh, sends a fresh post-quantum
+    /// OpenMLS KeyPackage, receives the Welcome reply, joins the PQ MLS group, and saves the contact.
     pub async fn accept_invite(&self, invite_code: &str) -> Result<ContactRecord> {
         let encoded = invite_code
             .trim()
@@ -116,26 +110,56 @@ impl PostQNode {
         let bundle: InviteBundle =
             serde_json::from_slice(&json).context("deserialize InviteBundle")?;
 
-        let (group_id, welcome_bytes, safety_number) = {
-            let mut mls = self.inner.mls.lock().map_err(|_| anyhow!("mls lock poisoned"))?;
-            let (gid, welcome) = mls.create_group_with_peer(&bundle.key_package_bytes)?;
-            let safety = mls.safety_number(&gid)?;
-            (gid, welcome, safety)
+        let kp_bytes = {
+            let mls = self
+                .inner
+                .mls
+                .lock()
+                .map_err(|_| anyhow!("mls lock poisoned"))?;
+            mls.create_key_package_bytes()?
         };
 
-        let wire = WireMessage::PairWelcome {
+        let conn = self
+            .inner
+            .endpoint
+            .connect(bundle.endpoint_addr.clone(), POSTQ_ALPN)
+            .await
+            .context("connect to peer over Iroh")?;
+
+        let (mut send, mut recv) = conn.open_bi().await.context("open bi pairing stream")?;
+        let req = WireMessage::PairRequest {
             sender_name: self.inner.display_name.clone(),
             sender_addr: self.inner.endpoint.addr(),
-            group_id: group_id.clone(),
-            welcome_bytes,
+            key_package_bytes: kp_bytes,
+        };
+        write_frame(&mut send, &req).await?;
+
+        let reply = read_frame(&mut recv).await.context("read PairWelcome")?;
+        let (peer_name, peer_addr, welcome_bytes) = match reply {
+            WireMessage::PairWelcome {
+                sender_name,
+                sender_addr,
+                group_id: _,
+                welcome_bytes,
+            } => (sender_name, sender_addr, welcome_bytes),
+            _ => return Err(anyhow!("unexpected pairing reply from peer")),
         };
 
-        self.send_wire(&bundle.endpoint_addr, &wire).await?;
+        let (group_id, safety_number) = {
+            let mut mls = self
+                .inner
+                .mls
+                .lock()
+                .map_err(|_| anyhow!("mls lock poisoned"))?;
+            let gid = mls.join_group_from_welcome(&welcome_bytes)?;
+            let safety = mls.safety_number(&gid)?;
+            (gid, safety)
+        };
 
         let contact = ContactRecord {
-            peer_id: bundle.endpoint_addr.id.to_string(),
-            display_name: bundle.display_name,
-            endpoint_addr_json: serde_json::to_string(&bundle.endpoint_addr)?,
+            peer_id: peer_addr.id.to_string(),
+            display_name: peer_name,
+            endpoint_addr_json: serde_json::to_string(&peer_addr)?,
             group_id_hex: hex::encode(&group_id),
             safety_number,
         };
@@ -149,7 +173,10 @@ impl PostQNode {
             storage.upsert_contact(&contact)?;
         }
 
-        let _ = self.inner.events_tx.send(NodeEvent::PeerPaired(contact.clone()));
+        let _ = self
+            .inner
+            .events_tx
+            .send(NodeEvent::PeerPaired(contact.clone()));
         Ok(contact)
     }
 
@@ -284,7 +311,11 @@ impl PostQNode {
             serde_json::from_str(&contact.endpoint_addr_json).context("parse peer EndpointAddr")?;
 
         let mls_bytes = {
-            let mut mls = self.inner.mls.lock().map_err(|_| anyhow!("mls lock poisoned"))?;
+            let mut mls = self
+                .inner
+                .mls
+                .lock()
+                .map_err(|_| anyhow!("mls lock poisoned"))?;
             mls.encrypt_payload(&group_id, payload)?
         };
 
@@ -317,9 +348,26 @@ impl PostQNode {
                 let inner_conn = Arc::clone(&inner);
                 tokio::spawn(async move {
                     if let Ok(conn) = incoming.await {
+                        // Spawn handler for bidirectional pairing streams (PairRequest -> PairWelcome)
+                        let inner_bi = Arc::clone(&inner_conn);
+                        let conn_bi = conn.clone();
+                        tokio::spawn(async move {
+                            while let Ok((mut send, mut recv)) = conn_bi.accept_bi().await {
+                                if let Ok(wire) = read_frame(&mut recv).await {
+                                    if let Ok(Some(reply)) =
+                                        handle_incoming_bi(&inner_bi, wire)
+                                    {
+                                        let _ = write_frame(&mut send, &reply).await;
+                                        let _ = send.stopped().await;
+                                    }
+                                }
+                            }
+                        });
+
+                        // Handle unidirectional message streams (MlsApplication)
                         while let Ok(mut recv) = conn.accept_uni().await {
                             if let Ok(wire) = read_frame(&mut recv).await {
-                                let _ = handle_incoming_wire(&inner_conn, wire);
+                                let _ = handle_incoming_uni(&inner_conn, wire);
                             }
                         }
                     }
@@ -333,19 +381,18 @@ impl PostQNode {
     }
 }
 
-fn handle_incoming_wire(inner: &NodeInner, wire: WireMessage) -> Result<()> {
+fn handle_incoming_bi(inner: &NodeInner, wire: WireMessage) -> Result<Option<WireMessage>> {
     match wire {
-        WireMessage::PairWelcome {
+        WireMessage::PairRequest {
             sender_name,
             sender_addr,
-            group_id: _,
-            welcome_bytes,
+            key_package_bytes,
         } => {
-            let (group_id, safety_number) = {
+            let (group_id, welcome_bytes, safety_number) = {
                 let mut mls = inner.mls.lock().map_err(|_| anyhow!("mls lock poisoned"))?;
-                let gid = mls.join_group_from_welcome(&welcome_bytes)?;
+                let (gid, welcome) = mls.create_group_with_peer(&key_package_bytes)?;
                 let safety = mls.safety_number(&gid)?;
-                (gid, safety)
+                (gid, welcome, safety)
             };
 
             let contact = ContactRecord {
@@ -365,77 +412,89 @@ fn handle_incoming_wire(inner: &NodeInner, wire: WireMessage) -> Result<()> {
             }
 
             let _ = inner.events_tx.send(NodeEvent::PeerPaired(contact));
+
+            Ok(Some(WireMessage::PairWelcome {
+                sender_name: inner.display_name.clone(),
+                sender_addr: inner.endpoint.addr(),
+                group_id,
+                welcome_bytes,
+            }))
         }
-        WireMessage::MlsApplication {
-            group_id,
-            mls_message_bytes,
-        } => {
-            let maybe_payload = {
-                let mut mls = inner.mls.lock().map_err(|_| anyhow!("mls lock poisoned"))?;
-                mls.decrypt_message(&group_id, &mls_message_bytes)?
+        _ => Ok(None),
+    }
+}
+
+fn handle_incoming_uni(inner: &NodeInner, wire: WireMessage) -> Result<()> {
+    if let WireMessage::MlsApplication {
+        group_id,
+        mls_message_bytes,
+    } = wire
+    {
+        let maybe_payload = {
+            let mut mls = inner.mls.lock().map_err(|_| anyhow!("mls lock poisoned"))?;
+            mls.decrypt_message(&group_id, &mls_message_bytes)?
+        };
+
+        if let Some(payload) = maybe_payload {
+            let group_id_hex = hex::encode(&group_id);
+            let peer_id = {
+                let storage = inner
+                    .storage
+                    .lock()
+                    .map_err(|_| anyhow!("storage lock poisoned"))?;
+                storage
+                    .find_peer_by_group_id(&group_id_hex)?
+                    .unwrap_or_else(|| group_id_hex.clone())
             };
 
-            if let Some(payload) = maybe_payload {
-                let group_id_hex = hex::encode(&group_id);
-                let peer_id = {
-                    let storage = inner
-                        .storage
-                        .lock()
-                        .map_err(|_| anyhow!("storage lock poisoned"))?;
-                    storage
-                        .find_peer_by_group_id(&group_id_hex)?
-                        .unwrap_or_else(|| group_id_hex.clone())
-                };
+            let record = match payload {
+                ChatPayload::Text {
+                    id,
+                    text,
+                    timestamp_ms,
+                } => MessageRecord {
+                    id,
+                    peer_id,
+                    is_outgoing: false,
+                    kind: "text".to_string(),
+                    text,
+                    lang: None,
+                    duration_ms: None,
+                    audio_mime: None,
+                    audio_bytes: None,
+                    timestamp_ms,
+                },
+                ChatPayload::Voice {
+                    id,
+                    transcript,
+                    lang,
+                    duration_ms,
+                    audio_mime,
+                    audio_bytes,
+                    timestamp_ms,
+                } => MessageRecord {
+                    id,
+                    peer_id,
+                    is_outgoing: false,
+                    kind: "voice".to_string(),
+                    text: transcript,
+                    lang: Some(lang),
+                    duration_ms: Some(duration_ms),
+                    audio_mime: Some(audio_mime),
+                    audio_bytes: Some(audio_bytes),
+                    timestamp_ms,
+                },
+            };
 
-                let record = match payload {
-                    ChatPayload::Text {
-                        id,
-                        text,
-                        timestamp_ms,
-                    } => MessageRecord {
-                        id,
-                        peer_id,
-                        is_outgoing: false,
-                        kind: "text".to_string(),
-                        text,
-                        lang: None,
-                        duration_ms: None,
-                        audio_mime: None,
-                        audio_bytes: None,
-                        timestamp_ms,
-                    },
-                    ChatPayload::Voice {
-                        id,
-                        transcript,
-                        lang,
-                        duration_ms,
-                        audio_mime,
-                        audio_bytes,
-                        timestamp_ms,
-                    } => MessageRecord {
-                        id,
-                        peer_id,
-                        is_outgoing: false,
-                        kind: "voice".to_string(),
-                        text: transcript,
-                        lang: Some(lang),
-                        duration_ms: Some(duration_ms),
-                        audio_mime: Some(audio_mime),
-                        audio_bytes: Some(audio_bytes),
-                        timestamp_ms,
-                    },
-                };
-
-                {
-                    let storage = inner
-                        .storage
-                        .lock()
-                        .map_err(|_| anyhow!("storage lock poisoned"))?;
-                    storage.insert_message(&record)?;
-                }
-
-                let _ = inner.events_tx.send(NodeEvent::MessageReceived(record));
+            {
+                let storage = inner
+                    .storage
+                    .lock()
+                    .map_err(|_| anyhow!("storage lock poisoned"))?;
+                storage.insert_message(&record)?;
             }
+
+            let _ = inner.events_tx.send(NodeEvent::MessageReceived(record));
         }
     }
     Ok(())
@@ -473,17 +532,22 @@ mod tests {
         let mut alice_events = alice.subscribe();
         let mut bob_events = bob.subscribe();
 
-        // 1. Alice creates an invite code (QR/link payload) with her Iroh addr + PQ KeyPackage
+        // 1. Alice creates a compact invite code (small enough for an easy-to-scan QR code!)
         let invite = alice.create_invite_code().expect("create invite");
+        assert!(
+            invite.len() < 600,
+            "invite code should stay compact for QR codes, got {} bytes",
+            invite.len()
+        );
 
-        // 2. Bob accepts the invite -> creates PQ OpenMLS group & sends Welcome over Iroh
+        // 2. Bob accepts the invite -> exchanges PQ KeyPackage over Iroh bi-stream & joins MLS group
         let bob_contact = bob.accept_invite(&invite).await.expect("Bob accepts invite");
         assert_eq!(bob_contact.display_name, "Alice");
 
-        // 3. Alice receives the Welcome and auto-joins the PQ MLS group
+        // 3. Alice receives PairRequest, creates the PQ MLS group, and emits PeerPaired
         let alice_paired = timeout(Duration::from_secs(10), alice_events.recv())
             .await
-            .expect("timed out waiting for Alice PairWelcome")
+            .expect("timed out waiting for Alice PairRequest")
             .expect("alice event");
         let alice_contact = match alice_paired {
             NodeEvent::PeerPaired(c) => c,
