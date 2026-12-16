@@ -18,6 +18,11 @@ abstract class MessengerBackend {
   Future<rust.UiContact> acceptInvite({required String inviteCode});
   Future<List<rust.UiContact>> listContacts();
   Future<List<rust.UiMessage>> getMessages({required String peerId});
+  Future<void> updateMessageTranscript({
+    required String messageId,
+    required String transcript,
+    required String lang,
+  });
   Future<rust.UiMessage> sendTextMessage({
     required String peerId,
     required String text,
@@ -59,6 +64,18 @@ class RustMessengerBackend implements MessengerBackend {
   @override
   Future<List<rust.UiMessage>> getMessages({required String peerId}) =>
       rust.getMessages(peerId: peerId);
+
+  @override
+  Future<void> updateMessageTranscript({
+    required String messageId,
+    required String transcript,
+    required String lang,
+  }) =>
+      rust.updateMessageTranscript(
+        messageId: messageId,
+        transcript: transcript,
+        lang: lang,
+      );
 
   @override
   Future<rust.UiMessage> sendTextMessage({
@@ -111,6 +128,7 @@ class MessengerController extends ChangeNotifier {
 
   final List<rust.UiContact> _contacts = [];
   final Map<String, List<rust.UiMessage>> _messagesByPeer = {};
+  final Set<String> _transcribingMessageIds = {};
   StreamSubscription<rust.UiEvent>? _eventSub;
 
   bool get isReady => _isReady;
@@ -120,6 +138,9 @@ class MessengerController extends ChangeNotifier {
   String get myPeerId => _myPeerId;
   String get transcriptionLang => _transcriptionLang;
   List<rust.UiContact> get contacts => List.unmodifiable(_contacts);
+
+  bool isTranscribingMessage(String messageId) =>
+      _transcribingMessageIds.contains(messageId);
 
   List<rust.UiMessage> messagesFor(String peerId) =>
       List.unmodifiable(_messagesByPeer[peerId] ?? const []);
@@ -221,12 +242,74 @@ class MessengerController extends ChangeNotifier {
     _appendMessage(msg);
   }
 
+  Future<void> transcribeMessage(rust.UiMessage message) async {
+    final bytes = message.audioBytes;
+    if (bytes == null || bytes.isEmpty) return;
+    if (_transcribingMessageIds.contains(message.id)) return;
+
+    _transcribingMessageIds.add(message.id);
+    notifyListeners();
+
+    try {
+      if (!await stt.checkModelInstalled()) {
+        await stt.downloadModel();
+      }
+      final lang = message.lang ?? _transcriptionLang;
+      final transcript = await stt.transcribeWavBytes(bytes, lang: lang);
+      final finalText = transcript.trim().isEmpty
+          ? '(No speech detected)'
+          : transcript.trim();
+
+      await _backend.updateMessageTranscript(
+        messageId: message.id,
+        transcript: finalText,
+        lang: lang,
+      );
+
+      final list = _messagesByPeer[message.peerId];
+      if (list != null) {
+        final idx = list.indexWhere((m) => m.id == message.id);
+        if (idx >= 0) {
+          list[idx] = rust.UiMessage(
+            id: message.id,
+            peerId: message.peerId,
+            isOutgoing: message.isOutgoing,
+            kind: message.kind,
+            text: finalText,
+            lang: lang,
+            durationMs: message.durationMs,
+            audioMime: message.audioMime,
+            audioBytes: message.audioBytes,
+            timestampMs: message.timestampMs,
+          );
+        }
+      }
+    } finally {
+      _transcribingMessageIds.remove(message.id);
+      notifyListeners();
+    }
+  }
+
   void _handleEvent(rust.UiEvent event) {
     if (event.eventType == 'peer_paired' && event.contact != null) {
       _upsertContact(event.contact!);
     } else if (event.eventType == 'message_received' && event.message != null) {
-      _appendMessage(event.message!);
+      final msg = event.message!;
+      _appendMessage(msg);
+      if (msg.kind == 'voice' &&
+          msg.audioBytes != null &&
+          (msg.text.trim().isEmpty || msg.text == 'Voice message')) {
+        unawaited(_autoTranscribeIfReady(msg));
+      }
     }
+  }
+
+  Future<void> _autoTranscribeIfReady(rust.UiMessage msg) async {
+    try {
+      if (await stt.checkModelInstalled()) {
+        await transcribeMessage(msg);
+      }
+    } catch (_) {}
   }
 
   void _upsertContact(rust.UiContact contact) {

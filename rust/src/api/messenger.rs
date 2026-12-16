@@ -116,6 +116,15 @@ pub async fn get_messages(peer_id: String) -> Result<Vec<UiMessage>> {
         .collect())
 }
 
+pub async fn update_message_transcript(
+    message_id: String,
+    transcript: String,
+    lang: String,
+) -> Result<()> {
+    let node = get_node().await?;
+    node.update_message_transcript(&message_id, &transcript, &lang)
+}
+
 pub async fn get_safety_number(peer_id: String) -> Result<String> {
     let node = get_node().await?;
     node.get_safety_number(&peer_id)

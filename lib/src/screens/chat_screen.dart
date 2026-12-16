@@ -247,6 +247,8 @@ class _ChatScreenState extends State<ChatScreen> {
                       playbackProgress: isPlaying
                           ? widget.controller.audio.playbackProgress
                           : 0.0,
+                      isTranscribing:
+                          widget.controller.isTranscribingMessage(msg.id),
                       onPlayToggle: msg.audioBytes == null
                           ? null
                           : () {
@@ -255,6 +257,21 @@ class _ChatScreenState extends State<ChatScreen> {
                                 audioBytes: msg.audioBytes!,
                                 mimeType: msg.audioMime,
                               );
+                            },
+                      onTranscribe: msg.audioBytes == null
+                          ? null
+                          : () async {
+                              final messenger = ScaffoldMessenger.of(context);
+                              try {
+                                await widget.controller.transcribeMessage(msg);
+                              } catch (e) {
+                                if (!mounted) return;
+                                messenger.showSnackBar(
+                                  SnackBar(
+                                    content: Text('Transcription failed: $e'),
+                                  ),
+                                );
+                              }
                             },
                     );
                   },
@@ -548,13 +565,17 @@ class _MessageBubble extends StatelessWidget {
     required this.message,
     required this.isPlaying,
     required this.playbackProgress,
+    required this.isTranscribing,
     required this.onPlayToggle,
+    required this.onTranscribe,
   });
 
   final UiMessage message;
   final bool isPlaying;
   final double playbackProgress;
+  final bool isTranscribing;
   final VoidCallback? onPlayToggle;
+  final VoidCallback? onTranscribe;
 
   @override
   Widget build(BuildContext context) {
@@ -570,6 +591,10 @@ class _MessageBubble extends StatelessWidget {
     final metaColor = isOutgoing
         ? theme.colorScheme.onPrimary.withValues(alpha: 0.72)
         : theme.colorScheme.onSurfaceVariant;
+
+    final isVoice = message.kind == 'voice';
+    final hasTranscript =
+        message.text.trim().isNotEmpty && message.text != 'Voice message';
 
     return Align(
       alignment: isOutgoing ? Alignment.centerRight : Alignment.centerLeft,
@@ -591,7 +616,7 @@ class _MessageBubble extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (message.kind == 'voice') ...[
+            if (isVoice) ...[
               _VoiceWaveformRow(
                 durationMs: message.durationMs ?? 0,
                 textColor: textColor,
@@ -605,11 +630,62 @@ class _MessageBubble extends StatelessWidget {
                 color: textColor.withValues(alpha: 0.18),
               ),
               const SizedBox(height: 8),
-            ],
-            Text(
-              message.text,
-              style: TextStyle(color: textColor, fontSize: 15, height: 1.35),
-            ),
+              if (isTranscribing)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      width: 13,
+                      height: 13,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: textColor,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Transcribing locally…',
+                      style: TextStyle(color: metaColor, fontSize: 13),
+                    ),
+                  ],
+                )
+              else if (hasTranscript)
+                Text(
+                  message.text,
+                  style: TextStyle(color: textColor, fontSize: 15, height: 1.35),
+                )
+              else if (onTranscribe != null)
+                InkWell(
+                  onTap: onTranscribe,
+                  borderRadius: BorderRadius.circular(12),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.subtitles_outlined,
+                          size: 16,
+                          color: textColor.withValues(alpha: 0.9),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Transcribe locally',
+                          style: TextStyle(
+                            color: textColor.withValues(alpha: 0.95),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ] else
+              Text(
+                message.text,
+                style: TextStyle(color: textColor, fontSize: 15, height: 1.35),
+              ),
             const SizedBox(height: 4),
             Align(
               alignment: Alignment.bottomRight,

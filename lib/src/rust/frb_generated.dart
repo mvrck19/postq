@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1776900245;
+  int get rustContentHash => 1492562414;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -124,6 +124,12 @@ abstract class RustLibApi extends BaseApi {
   Future<UiRecordedAudio> crateApiMessengerStopVoiceRecording();
 
   Stream<UiEvent> crateApiMessengerSubscribeEvents();
+
+  Future<void> crateApiMessengerUpdateMessageTranscript({
+    required String messageId,
+    required String transcript,
+    required String lang,
+  });
 }
 
 class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
@@ -588,6 +594,43 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiMessengerSubscribeEventsConstMeta =>
       const TaskConstMeta(debugName: "subscribe_events", argNames: ["sink"]);
+
+  @override
+  Future<void> crateApiMessengerUpdateMessageTranscript({
+    required String messageId,
+    required String transcript,
+    required String lang,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(messageId, serializer);
+          sse_encode_String(transcript, serializer);
+          sse_encode_String(lang, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 16,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiMessengerUpdateMessageTranscriptConstMeta,
+        argValues: [messageId, transcript, lang],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiMessengerUpdateMessageTranscriptConstMeta =>
+      const TaskConstMeta(
+        debugName: "update_message_transcript",
+        argNames: ["messageId", "transcript", "lang"],
+      );
 
   @protected
   AnyhowException dco_decode_AnyhowException(dynamic raw) {

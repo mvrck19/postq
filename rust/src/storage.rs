@@ -155,6 +155,14 @@ impl Storage {
         Ok(())
     }
 
+    pub fn update_message_transcript(&self, id: &str, text: &str, lang: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE messages SET text = ?1, lang = ?2 WHERE id = ?3",
+            params![text, lang, id],
+        )?;
+        Ok(())
+    }
+
     pub fn get_messages(&self, peer_id: &str) -> Result<Vec<MessageRecord>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, peer_id, is_outgoing, kind, text, lang, duration_ms, audio_mime, audio_bytes, timestamp_ms

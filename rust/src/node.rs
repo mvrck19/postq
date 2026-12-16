@@ -198,6 +198,15 @@ impl PostQNode {
         storage.get_messages(peer_id)
     }
 
+    pub fn update_message_transcript(&self, id: &str, text: &str, lang: &str) -> Result<()> {
+        let storage = self
+            .inner
+            .storage
+            .lock()
+            .map_err(|_| anyhow!("storage lock poisoned"))?;
+        storage.update_message_transcript(id, text, lang)
+    }
+
     pub fn get_safety_number(&self, peer_id: &str) -> Result<String> {
         let storage = self
             .inner

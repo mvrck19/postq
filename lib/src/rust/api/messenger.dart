@@ -34,6 +34,16 @@ Future<List<UiContact>> listContacts() =>
 Future<List<UiMessage>> getMessages({required String peerId}) =>
     RustLib.instance.api.crateApiMessengerGetMessages(peerId: peerId);
 
+Future<void> updateMessageTranscript({
+  required String messageId,
+  required String transcript,
+  required String lang,
+}) => RustLib.instance.api.crateApiMessengerUpdateMessageTranscript(
+  messageId: messageId,
+  transcript: transcript,
+  lang: lang,
+);
+
 Future<String> getSafetyNumber({required String peerId}) =>
     RustLib.instance.api.crateApiMessengerGetSafetyNumber(peerId: peerId);
 

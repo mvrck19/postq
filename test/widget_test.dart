@@ -46,6 +46,13 @@ class _FakeBackend implements MessengerBackend {
       _messages[peerId] ?? [];
 
   @override
+  Future<void> updateMessageTranscript({
+    required String messageId,
+    required String transcript,
+    required String lang,
+  }) async {}
+
+  @override
   Future<UiMessage> sendTextMessage({
     required String peerId,
     required String text,
