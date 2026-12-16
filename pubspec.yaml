@@ -43,7 +43,7 @@ dependencies:
   sherpa_onnx: ^2.0.4
   archive: ^4.7.1
   http: ^1.7.0
-  permission_handler: ^13.0.2
+  permission_handler: 12.0.1
   mobile_scanner: ^7.5.1
 
 dev_dependencies:
