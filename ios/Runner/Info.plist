@@ -10,6 +10,8 @@
 	<string>PostQ</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>PostQ uses the microphone to record end-to-end encrypted voice notes with on-device transcription.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>PostQ uses the camera to scan a friend’s QR invite code.</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

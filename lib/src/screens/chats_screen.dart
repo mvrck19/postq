@@ -1,7 +1,11 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:postq/src/rust/api/messenger.dart';
 import 'package:postq/src/screens/chat_screen.dart';
+import 'package:postq/src/screens/qr_scanner_screen.dart';
 import 'package:postq/src/state/messenger_controller.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -353,12 +357,33 @@ class _AddFriendSheetState extends State<_AddFriendSheet> {
                         ),
                     ],
                   ),
-                  // Tab 2: Paste Friend's Invite
+                  // Tab 2: Scan or Paste Friend's Invite
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) ...[
+                        FilledButton.tonalIcon(
+                          onPressed: _connecting
+                              ? null
+                              : () async {
+                                  final scanned =
+                                      await Navigator.of(context).push<String>(
+                                    MaterialPageRoute<String>(
+                                      builder: (_) => const QrScannerScreen(),
+                                    ),
+                                  );
+                                  if (scanned != null && mounted) {
+                                    _inviteController.text = scanned;
+                                    await _connect();
+                                  }
+                                },
+                          icon: const Icon(Icons.qr_code_scanner_rounded),
+                          label: const Text('Scan QR Code'),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
                       Text(
-                        'Paste your friend’s invite code',
+                        'Or paste your friend’s invite code',
                         style: theme.textTheme.titleSmall,
                       ),
                       const SizedBox(height: 10),

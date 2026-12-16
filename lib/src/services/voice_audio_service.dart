@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:postq/src/rust/api/messenger.dart' as rust;
 
 class RecordedVoiceNote {
@@ -53,12 +55,23 @@ class VoiceAudioService extends ChangeNotifier {
   String? get playingMessageId => _playingMessageId;
   double get playbackProgress => _playbackProgress;
 
-  Future<bool> hasPermission() async => true;
+  Future<bool> hasPermission() async {
+    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+      final status = await Permission.microphone.request();
+      return status.isGranted;
+    }
+    return true;
+  }
 
   /// Start recording 16kHz mono 16-bit PCM WAV directly in memory via Rust cpal.
   Future<void> startRecording() async {
     if (_isRecording) return;
     await stopPlayback();
+
+    final allowed = await hasPermission();
+    if (!allowed) {
+      throw Exception('Microphone permission is required to record voice notes.');
+    }
 
     await rust.startVoiceRecording();
 
