@@ -291,7 +291,7 @@ class _AddFriendSheetState extends State<_AddFriendSheet> {
 
     return DefaultTabController(
       length: 2,
-      child: Padding(
+      child: SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(20, 0, 20, 24 + bottomInset),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -304,7 +304,7 @@ class _AddFriendSheetState extends State<_AddFriendSheet> {
             ),
             const SizedBox(height: 16),
             SizedBox(
-              height: 330,
+              height: 320,
               child: TabBarView(
                 children: [
                   // Tab 1: My QR + Copy Invite

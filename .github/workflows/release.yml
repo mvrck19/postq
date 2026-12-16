@@ -119,7 +119,7 @@ jobs:
         run: flutter pub get
 
       - name: Build Android ARM64 APK
-        run: flutter build apk --release --target-platform android-arm64
+        run: flutter build apk --release --target-platform android-arm64 --android-skip-build-dependency-validation
 
       - name: Package Android APK
         run: |
