@@ -124,7 +124,7 @@ class MessengerController extends ChangeNotifier {
   String? _error;
   String _displayName = '';
   String _myPeerId = '';
-  String _transcriptionLang = 'en-US';
+  String _transcriptionLang = 'auto';
 
   final List<rust.UiContact> _contacts = [];
   final Map<String, List<rust.UiMessage>> _messagesByPeer = {};
@@ -254,7 +254,7 @@ class MessengerController extends ChangeNotifier {
       if (!await stt.checkModelInstalled()) {
         await stt.downloadModel();
       }
-      final lang = message.lang ?? _transcriptionLang;
+      final lang = _transcriptionLang;
       final transcript = await stt.transcribeWavBytes(bytes, lang: lang);
       final finalText = transcript.trim().isEmpty
           ? '(No speech detected)'

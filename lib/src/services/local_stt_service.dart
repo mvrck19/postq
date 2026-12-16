@@ -1,48 +1,85 @@
 import 'dart:io';
 import 'dart:isolate';
 
-import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 
+enum WhisperModelSize {
+  small(
+    id: 'small',
+    label: 'Whisper Small (Best for Greek)',
+    sizeLabel: '~357 MB',
+    repo: 'csukuangfj/sherpa-onnx-whisper-small',
+  ),
+  base(
+    id: 'base',
+    label: 'Whisper Base (Balanced)',
+    sizeLabel: '~152 MB',
+    repo: 'csukuangfj/sherpa-onnx-whisper-base',
+  ),
+  tiny(
+    id: 'tiny',
+    label: 'Whisper Tiny (Fast, English)',
+    sizeLabel: '~103 MB',
+    repo: 'csukuangfj/sherpa-onnx-whisper-tiny',
+  );
+
+  const WhisperModelSize({
+    required this.id,
+    required this.label,
+    required this.sizeLabel,
+    required this.repo,
+  });
+
+  final String id;
+  final String label;
+  final String sizeLabel;
+  final String repo;
+
+  String get folderName => 'sherpa-onnx-whisper-$id';
+  String get encoderFile => '$id-encoder.int8.onnx';
+  String get decoderFile => '$id-decoder.int8.onnx';
+  String get tokensFile => '$id-tokens.txt';
+}
+
 /// Offline, on-device Whisper speech-to-text powered by sherpa_onnx.
 /// Audio never leaves the device.
 class LocalSttService extends ChangeNotifier {
-  static const String modelFolderName = 'sherpa-onnx-whisper-tiny';
-  static const String modelArchiveUrl =
-      'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.tar.bz2';
-
-  static const String _encoderFile = 'tiny-encoder.int8.onnx';
-  static const String _decoderFile = 'tiny-decoder.int8.onnx';
-  static const String _tokensFile = 'tiny-tokens.txt';
-
+  WhisperModelSize _selectedModel = WhisperModelSize.small;
   bool _isModelReady = false;
   bool _isDownloading = false;
   double _downloadProgress = 0.0;
   String? _statusMessage;
-  String? _modelDirPath;
 
+  WhisperModelSize get selectedModel => _selectedModel;
   bool get isModelReady => _isModelReady;
   bool get isDownloading => _isDownloading;
   double get downloadProgress => _downloadProgress;
   String? get statusMessage => _statusMessage;
 
-  Future<String> _resolveModelDir() async {
-    if (_modelDirPath != null) return _modelDirPath!;
+  Future<void> setSelectedModel(WhisperModelSize size) async {
+    if (_selectedModel == size || _isDownloading) return;
+    _selectedModel = size;
+    _statusMessage = null;
+    notifyListeners();
+    await checkModelInstalled();
+  }
+
+  Future<String> _resolveModelDir(WhisperModelSize model) async {
     final docs = await getApplicationDocumentsDirectory();
-    _modelDirPath =
-        '${docs.path}${Platform.pathSeparator}models${Platform.pathSeparator}$modelFolderName';
-    return _modelDirPath!;
+    final sep = Platform.pathSeparator;
+    return '${docs.path}${sep}models$sep${model.folderName}';
   }
 
   Future<bool> checkModelInstalled() async {
-    final dir = await _resolveModelDir();
+    final model = _selectedModel;
+    final dir = await _resolveModelDir(model);
     final sep = Platform.pathSeparator;
-    final ready = await File('$dir$sep$_encoderFile').exists() &&
-        await File('$dir$sep$_decoderFile').exists() &&
-        await File('$dir$sep$_tokensFile').exists();
+    final ready = await File('$dir$sep${model.encoderFile}').exists() &&
+        await File('$dir$sep${model.decoderFile}').exists() &&
+        await File('$dir$sep${model.tokensFile}').exists();
     if (ready != _isModelReady) {
       _isModelReady = ready;
       notifyListeners();
@@ -50,53 +87,75 @@ class LocalSttService extends ChangeNotifier {
     return ready;
   }
 
-  /// Download and extract the multilingual Whisper-tiny int8 model once (~43 MB).
+  /// Stream the 3 int8 ONNX model files directly to disk (low RAM, no archive spike).
   Future<void> downloadModel() async {
     if (_isDownloading) return;
     if (await checkModelInstalled()) return;
 
+    final model = _selectedModel;
     _isDownloading = true;
     _downloadProgress = 0.0;
-    _statusMessage = 'Downloading offline speech model…';
+    _statusMessage = 'Downloading ${model.label}…';
     notifyListeners();
 
     final client = http.Client();
     try {
-      final req = http.Request('GET', Uri.parse(modelArchiveUrl));
-      final resp = await client.send(req);
-      if (resp.statusCode != 200) {
-        throw Exception('Model download failed (HTTP ${resp.statusCode})');
+      final modelDir = await _resolveModelDir(model);
+      final dir = Directory(modelDir);
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
       }
 
-      final total = resp.contentLength ?? 0;
-      final chunks = <int>[];
-      var received = 0;
+      final files = [model.tokensFile, model.encoderFile, model.decoderFile];
+      final sep = Platform.pathSeparator;
 
-      await for (final chunk in resp.stream) {
-        chunks.addAll(chunk);
-        received += chunk.length;
-        if (total > 0) {
-          _downloadProgress = (received / total).clamp(0.0, 0.9);
-          notifyListeners();
+      for (var idx = 0; idx < files.length; idx++) {
+        final fileName = files[idx];
+        final url = 'https://huggingface.co/${model.repo}/resolve/main/$fileName';
+        _statusMessage = 'Downloading $fileName (${idx + 1}/${files.length})…';
+        notifyListeners();
+
+        final req = http.Request('GET', Uri.parse(url));
+        final resp = await client.send(req);
+        if (resp.statusCode != 200) {
+          throw Exception('Failed to download $fileName (HTTP ${resp.statusCode})');
         }
+
+        final total = resp.contentLength ?? 0;
+        final tmpFile = File('$modelDir$sep$fileName.part');
+        final sink = tmpFile.openWrite();
+        var received = 0;
+
+        try {
+          await for (final chunk in resp.stream) {
+            sink.add(chunk);
+            received += chunk.length;
+            if (total > 0) {
+              final fileFrac = (received / total).clamp(0.0, 1.0);
+              _downloadProgress =
+                  ((idx + fileFrac) / files.length).clamp(0.0, 0.99);
+              notifyListeners();
+            }
+          }
+          await sink.flush();
+          await sink.close();
+        } catch (e) {
+          await sink.close();
+          if (await tmpFile.exists()) await tmpFile.delete();
+          rethrow;
+        }
+
+        final finalFile = File('$modelDir$sep$fileName');
+        if (await finalFile.exists()) await finalFile.delete();
+        await tmpFile.rename(finalFile.path);
       }
-
-      _statusMessage = 'Extracting model files…';
-      _downloadProgress = 0.92;
-      notifyListeners();
-
-      final modelDir = await _resolveModelDir();
-      final archiveBytes = Uint8List.fromList(chunks);
-
-      // Decompress .tar.bz2 off the UI thread so the app stays responsive.
-      await Isolate.run(() => _extractTarBz2(archiveBytes, modelDir));
 
       final ok = await checkModelInstalled();
       if (!ok) {
-        throw Exception('Model files were not found after extraction.');
+        throw Exception('Model files were not found after download.');
       }
       _downloadProgress = 1.0;
-      _statusMessage = 'Offline speech model ready';
+      _statusMessage = '${model.label} ready';
     } catch (e) {
       _statusMessage = 'Download failed: $e';
       rethrow;
@@ -116,11 +175,12 @@ class LocalSttService extends ChangeNotifier {
       throw StateError('Offline speech model is not downloaded yet.');
     }
 
-    final dir = await _resolveModelDir();
+    final model = _selectedModel;
+    final dir = await _resolveModelDir(model);
     final sep = Platform.pathSeparator;
-    final encoder = '$dir$sep$_encoderFile';
-    final decoder = '$dir$sep$_decoderFile';
-    final tokens = '$dir$sep$_tokensFile';
+    final encoder = '$dir$sep${model.encoderFile}';
+    final decoder = '$dir$sep${model.decoderFile}';
+    final tokens = '$dir$sep${model.tokensFile}';
 
     final whisperLang = _toWhisperLang(lang);
     final decoded = _decodePcm16Wav(wavBytes);
@@ -165,29 +225,11 @@ class LocalSttService extends ChangeNotifier {
 
   static String _toWhisperLang(String locale) {
     final lower = locale.toLowerCase();
+    if (lower.isEmpty || lower == 'auto') return '';
     if (lower.startsWith('el')) return 'el';
     if (lower.startsWith('en')) return 'en';
     final parts = lower.split(RegExp('[-_]'));
-    return parts.isNotEmpty ? parts.first : 'en';
-  }
-}
-
-void _extractTarBz2(Uint8List bz2Bytes, String targetDirPath) {
-  final tarBytes = BZip2Decoder().decodeBytes(bz2Bytes);
-  final archive = TarDecoder().decodeBytes(tarBytes);
-
-  final targetDir = Directory(targetDirPath);
-  if (!targetDir.existsSync()) {
-    targetDir.createSync(recursive: true);
-  }
-
-  final sep = Platform.pathSeparator;
-  for (final file in archive) {
-    if (!file.isFile) continue;
-    final baseName = file.name.split('/').last;
-    if (baseName.isEmpty) continue;
-    final outFile = File('$targetDirPath$sep$baseName');
-    outFile.writeAsBytesSync(file.content as List<int>, flush: true);
+    return parts.isNotEmpty ? parts.first : '';
   }
 }
 

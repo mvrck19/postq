@@ -442,7 +442,9 @@ class _PendingVoicePreview extends StatelessWidget {
                     child: TextButton.icon(
                       onPressed: onDownloadAndTranscribe,
                       icon: const Icon(Icons.download_rounded, size: 18),
-                      label: const Text('Enable offline transcription (~43 MB)'),
+                      label: Text(
+                        'Enable ${stt.selectedModel.label} (${stt.selectedModel.sizeLabel})',
+                      ),
                     ),
                   ),
                 ],

@@ -243,7 +243,31 @@ fn resample_linear(samples: &[f32], src_rate: u32, dst_rate: u32) -> Vec<f32> {
         return samples.to_vec();
     }
     let ratio = src_rate as f64 / dst_rate as f64;
-    let out_len = ((samples.len() as f64) / ratio).round() as usize;
+    let out_len = ((samples.len() as f64) / ratio).floor() as usize;
+    if out_len == 0 {
+        return Vec::new();
+    }
+
+    // When downsampling (e.g. 48kHz -> 16kHz), average over the input window
+    // to prevent high-frequency aliasing that degrades speech recognition.
+    if ratio > 1.0 {
+        let mut out = Vec::with_capacity(out_len);
+        for i in 0..out_len {
+            let start = (i as f64 * ratio).floor() as usize;
+            let end = (((i + 1) as f64 * ratio).ceil() as usize).min(samples.len());
+            if start >= end {
+                out.push(samples[start.min(samples.len() - 1)]);
+            } else {
+                let mut sum = 0.0f32;
+                for &s in &samples[start..end] {
+                    sum += s;
+                }
+                out.push(sum / ((end - start) as f32));
+            }
+        }
+        return out;
+    }
+
     let mut out = Vec::with_capacity(out_len);
     for i in 0..out_len {
         let pos = i as f64 * ratio;

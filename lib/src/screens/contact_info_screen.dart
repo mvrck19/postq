@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:postq/src/rust/api/messenger.dart';
+import 'package:postq/src/services/local_stt_service.dart';
 import 'package:postq/src/state/messenger_controller.dart';
 
 class ContactInfoScreen extends StatelessWidget {
@@ -149,11 +150,15 @@ class ContactInfoScreen extends StatelessWidget {
                   children: [
                     ListTile(
                       leading: const Icon(Icons.translate_rounded),
-                      title: const Text('Voice Transcription'),
+                      title: const Text('Voice Language'),
                       trailing: DropdownButton<String>(
                         value: controller.transcriptionLang,
                         underline: const SizedBox.shrink(),
                         items: const [
+                          DropdownMenuItem(
+                            value: 'auto',
+                            child: Text('Auto-detect'),
+                          ),
                           DropdownMenuItem(
                             value: 'en-US',
                             child: Text('English'),
@@ -172,14 +177,38 @@ class ContactInfoScreen extends StatelessWidget {
                     ),
                     const Divider(height: 1, indent: 56),
                     ListTile(
+                      leading: const Icon(Icons.tune_rounded),
+                      title: const Text('Speech Model'),
+                      trailing: DropdownButton<WhisperModelSize>(
+                        value: controller.stt.selectedModel,
+                        underline: const SizedBox.shrink(),
+                        items: WhisperModelSize.values
+                            .map(
+                              (m) => DropdownMenuItem(
+                                value: m,
+                                child: Text('${m.id.toUpperCase()} (${m.sizeLabel})'),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: controller.stt.isDownloading
+                            ? null
+                            : (val) {
+                                if (val != null) {
+                                  controller.stt.setSelectedModel(val);
+                                }
+                              },
+                      ),
+                    ),
+                    const Divider(height: 1, indent: 56),
+                    ListTile(
                       leading: const Icon(Icons.memory_rounded),
-                      title: const Text('Offline Speech Model'),
+                      title: Text(controller.stt.selectedModel.label),
                       subtitle: Text(
                         controller.stt.isDownloading
                             ? '${(controller.stt.downloadProgress * 100).round()}% · ${controller.stt.statusMessage ?? "Downloading…"}'
                             : controller.stt.isModelReady
-                                ? 'Whisper Tiny · Ready offline'
-                                : 'Not downloaded (~43 MB)',
+                                ? 'Ready offline'
+                                : 'Not downloaded (${controller.stt.selectedModel.sizeLabel})',
                       ),
                       trailing: controller.stt.isModelReady
                           ? Icon(

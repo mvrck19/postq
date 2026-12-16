@@ -151,6 +151,8 @@ class _FakeVoiceAudioService extends ChangeNotifier
 
 class _FakeLocalSttService extends ChangeNotifier implements LocalSttService {
   @override
+  WhisperModelSize get selectedModel => WhisperModelSize.small;
+  @override
   bool get isModelReady => true;
   @override
   bool get isDownloading => false;
@@ -158,6 +160,9 @@ class _FakeLocalSttService extends ChangeNotifier implements LocalSttService {
   double get downloadProgress => 1.0;
   @override
   String? get statusMessage => 'Ready';
+
+  @override
+  Future<void> setSelectedModel(WhisperModelSize size) async {}
 
   @override
   Future<bool> checkModelInstalled() async => true;
@@ -231,6 +236,6 @@ void main() {
     expect(find.text('12345'), findsOneWidget);
     await tester.drag(find.byType(ListView), const Offset(0, -300));
     await tester.pumpAndSettle();
-    expect(find.text('Whisper Tiny · Ready offline'), findsOneWidget);
+    expect(find.text('Ready offline'), findsOneWidget);
   });
 }
