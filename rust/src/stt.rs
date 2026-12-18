@@ -35,7 +35,8 @@ pub fn transcribe_wav(model_path: &str, wav_bytes: &[u8], lang: &str) -> Result<
     if needs_load {
         whisper_rs::install_logging_hooks();
         let mut ctx_params = WhisperContextParameters::default();
-        ctx_params.use_gpu(false);
+        // Use Vulkan GPU acceleration on Windows/Linux (falls back cleanly if no GPU is present)
+        ctx_params.use_gpu(cfg!(any(target_os = "windows", target_os = "linux")));
         ctx_params.flash_attn(true);
         let ctx = WhisperContext::new_with_params(model_path, ctx_params)
             .map_err(|e| anyhow!("load whisper GGML model at {model_path}: {e:?}"))?;

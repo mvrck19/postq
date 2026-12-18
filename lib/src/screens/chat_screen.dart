@@ -63,6 +63,12 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _startRecording() async {
     try {
       setState(() => _pendingVoice = null);
+      if (widget.controller.nativeSpeech.isSupported) {
+        final started = await widget.controller.nativeSpeech.startListening(
+          lang: widget.controller.transcriptionLang,
+        );
+        if (started) return;
+      }
       await widget.controller.audio.startRecording();
     } catch (e) {
       if (!mounted) return;
@@ -70,6 +76,15 @@ class _ChatScreenState extends State<ChatScreen> {
         SnackBar(content: Text('Mic unavailable: $e')),
       );
     }
+  }
+
+  Future<void> _stopNativeSpeech() async {
+    final text = await widget.controller.nativeSpeech.stopListening();
+    if (!mounted || text.isEmpty) return;
+    _textController.text = text;
+    _textController.selection = TextSelection.fromPosition(
+      TextPosition(offset: text.length),
+    );
   }
 
   Future<void> _stopAndTranscribe() async {
@@ -309,8 +324,18 @@ class _ChatScreenState extends State<ChatScreen> {
               onSend: _sendPendingVoice,
             ),
           ListenableBuilder(
-            listenable: widget.controller.audio,
+            listenable: Listenable.merge([
+              widget.controller.audio,
+              widget.controller.nativeSpeech,
+            ]),
             builder: (context, _) {
+              if (widget.controller.nativeSpeech.isListening) {
+                return _NativeListeningBar(
+                  liveText: widget.controller.nativeSpeech.liveText,
+                  onCancel: widget.controller.nativeSpeech.cancel,
+                  onDone: _stopNativeSpeech,
+                );
+              }
               if (widget.controller.audio.isRecording) {
                 return _RecordingBar(
                   elapsedMs: widget.controller.audio.elapsedMs,
@@ -423,10 +448,12 @@ class _PendingVoicePreview extends StatelessWidget {
                 const SizedBox(height: 8),
                 Row(
                   children: [
-                    const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+                    const RepaintBoundary(
+                      child: SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
                     ),
                     const SizedBox(width: 8),
                     Text(
@@ -472,6 +499,64 @@ class _PendingVoicePreview extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+class _NativeListeningBar extends StatelessWidget {
+  const _NativeListeningBar({
+    required this.liveText,
+    required this.onCancel,
+    required this.onDone,
+  });
+
+  final String liveText;
+  final VoidCallback onCancel;
+  final VoidCallback onDone;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 48),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.primaryContainer.withValues(alpha: 0.6),
+            borderRadius: BorderRadius.circular(24),
+          ),
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: 'Cancel',
+                icon: const Icon(Icons.delete_outline_rounded),
+                onPressed: onCancel,
+              ),
+              Expanded(
+                child: Text(
+                  liveText.isEmpty ? 'Listening…' : liveText,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: theme.colorScheme.onPrimaryContainer,
+                    fontStyle:
+                        liveText.isEmpty ? FontStyle.italic : FontStyle.normal,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton.filled(
+                tooltip: 'Done',
+                onPressed: onDone,
+                icon: const Icon(Icons.check_rounded),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:postq/src/rust/api/messenger.dart' as rust;
 import 'package:postq/src/services/local_stt_service.dart';
+import 'package:postq/src/services/native_speech_service.dart';
 import 'package:postq/src/services/voice_audio_service.dart';
 
 /// Abstract backend so the UI can run against the live Rust core or a mock in widget tests.
@@ -118,13 +119,16 @@ class MessengerController extends ChangeNotifier {
     MessengerBackend? backend,
     VoiceAudioService? audioService,
     LocalSttService? sttService,
+    NativeSpeechService? nativeSpeechService,
   })  : _backend = backend ?? RustMessengerBackend(),
         audio = audioService ?? VoiceAudioService(),
-        stt = sttService ?? LocalSttService();
+        stt = sttService ?? LocalSttService(),
+        nativeSpeech = nativeSpeechService ?? NativeSpeechService();
 
   final MessengerBackend _backend;
   final VoiceAudioService audio;
   final LocalSttService stt;
+  final NativeSpeechService nativeSpeech;
 
   bool _isReady = false;
   bool _isStarting = false;
@@ -381,6 +385,7 @@ class MessengerController extends ChangeNotifier {
     _eventSub?.cancel();
     audio.dispose();
     stt.dispose();
+    nativeSpeech.dispose();
     super.dispose();
   }
 }

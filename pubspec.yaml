@@ -43,6 +43,7 @@ dependencies:
   http: ^1.7.0
   permission_handler: 12.0.1
   mobile_scanner: ^7.5.1
+  speech_to_text: ^7.4.0
 
 dev_dependencies:
   flutter_test:
