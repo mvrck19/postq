@@ -40,8 +40,6 @@ dependencies:
   path_provider: ^2.1.6
   qr_flutter: ^4.1.0
   audioplayers: ^6.7.1
-  sherpa_onnx: ^2.0.4
-  archive: ^4.7.1
   http: ^1.7.0
   permission_handler: 12.0.1
   mobile_scanner: ^7.5.1

@@ -56,6 +56,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             clang \
+            libclang-dev \
             cmake \
             ninja-build \
             pkg-config \
@@ -103,6 +104,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+
+      - name: Install libclang for whisper-rs bindgen
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libclang-dev cmake
 
       - name: Setup Rust toolchain (arm64 Android)
         uses: dtolnay/rust-toolchain@stable

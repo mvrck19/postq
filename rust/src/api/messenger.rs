@@ -7,6 +7,7 @@ use crate::audio;
 use crate::frb_generated::StreamSink;
 use crate::node::{NodeEvent, PostQNode};
 use crate::storage::{ContactRecord, MessageRecord};
+use crate::stt;
 
 static NODE: OnceLock<RwLock<Option<PostQNode>>> = OnceLock::new();
 
@@ -206,4 +207,13 @@ pub fn stop_voice_recording() -> Result<UiRecordedAudio> {
 /// Cancel an active recording and discard captured audio.
 pub fn cancel_voice_recording() -> Result<()> {
     audio::cancel_recording()
+}
+
+/// Transcribe 16kHz mono WAV bytes locally using whisper.cpp (GGML).
+pub fn transcribe_wav_bytes(
+    model_path: String,
+    wav_bytes: Vec<u8>,
+    lang: String,
+) -> Result<String> {
+    stt::transcribe_wav(&model_path, &wav_bytes, &lang)
 }

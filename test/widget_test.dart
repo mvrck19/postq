@@ -196,14 +196,14 @@ void main() {
     await tester.pumpWidget(PostQApp(controller: controller));
     await tester.pumpAndSettle();
 
-    // 1. Empty Chats screen
+    // 1. Chats screen shows Note to Self out of the box
     expect(find.text('PostQ'), findsOneWidget);
-    expect(find.text('No conversations yet'), findsOneWidget);
+    expect(find.text('Note to Self'), findsOneWidget);
 
     // 2. Pair a friend via Add Friend sheet
-    await tester.tap(find.text('Add Friend'));
+    await tester.tap(find.byIcon(Icons.person_add_outlined));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Add Friend').last);
+    await tester.tap(find.text('Add Friend'));
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byType(TextField), 'postq1:FRIEND');

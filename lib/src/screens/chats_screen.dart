@@ -135,6 +135,8 @@ class _ContactTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isNoteToSelf =
+        contact.peerId == MessengerController.noteToSelfPeerId;
     final initial = contact.displayName.isNotEmpty
         ? contact.displayName[0].toUpperCase()
         : '?';
@@ -179,10 +181,13 @@ class _ContactTile extends StatelessWidget {
         radius: 24,
         backgroundColor: theme.colorScheme.primaryContainer,
         foregroundColor: theme.colorScheme.onPrimaryContainer,
-        child: Text(
-          initial,
-          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 18),
-        ),
+        child: isNoteToSelf
+            ? const Icon(Icons.bookmark_outline_rounded, size: 22)
+            : Text(
+                initial,
+                style:
+                    const TextStyle(fontWeight: FontWeight.w600, fontSize: 18),
+              ),
       ),
       title: Text(
         contact.displayName,

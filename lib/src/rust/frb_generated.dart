@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1492562414;
+  int get rustContentHash => 140098991;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -124,6 +124,12 @@ abstract class RustLibApi extends BaseApi {
   Future<UiRecordedAudio> crateApiMessengerStopVoiceRecording();
 
   Stream<UiEvent> crateApiMessengerSubscribeEvents();
+
+  Future<String> crateApiMessengerTranscribeWavBytes({
+    required String modelPath,
+    required List<int> wavBytes,
+    required String lang,
+  });
 
   Future<void> crateApiMessengerUpdateMessageTranscript({
     required String messageId,
@@ -596,6 +602,43 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "subscribe_events", argNames: ["sink"]);
 
   @override
+  Future<String> crateApiMessengerTranscribeWavBytes({
+    required String modelPath,
+    required List<int> wavBytes,
+    required String lang,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(modelPath, serializer);
+          sse_encode_list_prim_u_8_loose(wavBytes, serializer);
+          sse_encode_String(lang, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 16,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiMessengerTranscribeWavBytesConstMeta,
+        argValues: [modelPath, wavBytes, lang],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiMessengerTranscribeWavBytesConstMeta =>
+      const TaskConstMeta(
+        debugName: "transcribe_wav_bytes",
+        argNames: ["modelPath", "wavBytes", "lang"],
+      );
+
+  @override
   Future<void> crateApiMessengerUpdateMessageTranscript({
     required String messageId,
     required String transcript,
@@ -611,7 +654,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 16,
+            funcId: 17,
             port: port_,
           );
         },

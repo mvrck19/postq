@@ -107,6 +107,13 @@ class RustMessengerBackend implements MessengerBackend {
 }
 
 class MessengerController extends ChangeNotifier {
+  static const String noteToSelfPeerId = '__note_to_self__';
+  static const rust.UiContact noteToSelfContact = rust.UiContact(
+    peerId: noteToSelfPeerId,
+    displayName: 'Note to Self',
+    safetyNumber: 'LOCAL DEVICE ONLY',
+  );
+
   MessengerController({
     MessengerBackend? backend,
     VoiceAudioService? audioService,
@@ -137,7 +144,8 @@ class MessengerController extends ChangeNotifier {
   String get displayName => _displayName;
   String get myPeerId => _myPeerId;
   String get transcriptionLang => _transcriptionLang;
-  List<rust.UiContact> get contacts => List.unmodifiable(_contacts);
+  List<rust.UiContact> get contacts =>
+      List.unmodifiable([noteToSelfContact, ..._contacts]);
 
   bool isTranscribingMessage(String messageId) =>
       _transcribingMessageIds.contains(messageId);
@@ -211,6 +219,11 @@ class MessengerController extends ChangeNotifier {
   }
 
   Future<void> loadMessages(String peerId) async {
+    if (peerId == noteToSelfPeerId) {
+      _messagesByPeer.putIfAbsent(peerId, () => []);
+      notifyListeners();
+      return;
+    }
     final msgs = await _backend.getMessages(peerId: peerId);
     _messagesByPeer[peerId] = List.of(msgs);
     notifyListeners();
@@ -219,6 +232,19 @@ class MessengerController extends ChangeNotifier {
   Future<void> sendText(String peerId, String text) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
+    if (peerId == noteToSelfPeerId) {
+      _appendMessage(
+        rust.UiMessage(
+          id: 'note-${DateTime.now().microsecondsSinceEpoch}',
+          peerId: peerId,
+          isOutgoing: true,
+          kind: 'text',
+          text: trimmed,
+          timestampMs: DateTime.now().millisecondsSinceEpoch,
+        ),
+      );
+      return;
+    }
     final msg = await _backend.sendTextMessage(peerId: peerId, text: trimmed);
     _appendMessage(msg);
   }
@@ -231,6 +257,23 @@ class MessengerController extends ChangeNotifier {
     required String audioMime,
     required List<int> audioBytes,
   }) async {
+    if (peerId == noteToSelfPeerId) {
+      _appendMessage(
+        rust.UiMessage(
+          id: 'note-v-${DateTime.now().microsecondsSinceEpoch}',
+          peerId: peerId,
+          isOutgoing: true,
+          kind: 'voice',
+          text: transcript,
+          lang: lang,
+          durationMs: durationMs,
+          audioMime: audioMime,
+          audioBytes: Uint8List.fromList(audioBytes),
+          timestampMs: DateTime.now().millisecondsSinceEpoch,
+        ),
+      );
+      return;
+    }
     final msg = await _backend.sendVoiceMessage(
       peerId: peerId,
       transcript: transcript,
@@ -260,11 +303,13 @@ class MessengerController extends ChangeNotifier {
           ? '(No speech detected)'
           : transcript.trim();
 
-      await _backend.updateMessageTranscript(
-        messageId: message.id,
-        transcript: finalText,
-        lang: lang,
-      );
+      if (message.peerId != noteToSelfPeerId) {
+        await _backend.updateMessageTranscript(
+          messageId: message.id,
+          transcript: finalText,
+          lang: lang,
+        );
+      }
 
       final list = _messagesByPeer[message.peerId];
       if (list != null) {

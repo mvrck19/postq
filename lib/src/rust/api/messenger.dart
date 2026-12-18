@@ -91,6 +91,17 @@ Future<UiRecordedAudio> stopVoiceRecording() =>
 Future<void> cancelVoiceRecording() =>
     RustLib.instance.api.crateApiMessengerCancelVoiceRecording();
 
+/// Transcribe 16kHz mono WAV bytes locally using whisper.cpp (GGML).
+Future<String> transcribeWavBytes({
+  required String modelPath,
+  required List<int> wavBytes,
+  required String lang,
+}) => RustLib.instance.api.crateApiMessengerTranscribeWavBytes(
+  modelPath: modelPath,
+  wavBytes: wavBytes,
+  lang: lang,
+);
+
 class UiContact {
   final String peerId;
   final String displayName;
