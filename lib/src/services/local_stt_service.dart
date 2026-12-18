@@ -44,7 +44,9 @@ enum WhisperModelSize {
 /// Offline, on-device Whisper.cpp (GGML) speech-to-text running in our Rust core.
 /// Audio never leaves the device.
 class LocalSttService extends ChangeNotifier {
-  WhisperModelSize _selectedModel = WhisperModelSize.turbo;
+  WhisperModelSize _selectedModel = (!kIsWeb && (Platform.isAndroid || Platform.isIOS))
+      ? WhisperModelSize.small
+      : WhisperModelSize.turbo;
   bool _isModelReady = false;
   bool _isDownloading = false;
   double _downloadProgress = 0.0;

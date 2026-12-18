@@ -36,6 +36,7 @@ pub fn transcribe_wav(model_path: &str, wav_bytes: &[u8], lang: &str) -> Result<
         whisper_rs::install_logging_hooks();
         let mut ctx_params = WhisperContextParameters::default();
         ctx_params.use_gpu(false);
+        ctx_params.flash_attn(true);
         let ctx = WhisperContext::new_with_params(model_path, ctx_params)
             .map_err(|e| anyhow!("load whisper GGML model at {model_path}: {e:?}"))?;
         *guard = Some(CachedModel {
@@ -53,16 +54,29 @@ pub fn transcribe_wav(model_path: &str, wav_bytes: &[u8], lang: &str) -> Result<
         .create_state()
         .map_err(|e| anyhow!("create whisper state: {e:?}"))?;
 
-    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 2 });
+    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
 
+    // Cap threads at 4 on Android (avoids slow big.LITTLE efficiency-core stalls)
+    let max_threads = if cfg!(target_os = "android") { 4 } else { 6 };
     let threads = std::thread::available_parallelism()
-        .map(|n| n.get().clamp(2, 6) as i32)
+        .map(|n| n.get().clamp(2, max_threads) as i32)
         .unwrap_or(4);
     params.set_n_threads(threads);
+
+    // Dynamically size audio_ctx to the actual clip length (in 20ms frames)
+    // instead of encoding a full 30 seconds (1500 frames) of silence for a 3-second note.
+    let duration_sec = samples.len() as f32 / 16_000.0;
+    if duration_sec < 26.0 {
+        let frames = ((duration_sec / 0.02).ceil() as i32 + 64).clamp(128, 1500);
+        let aligned = ((frames + 63) / 64) * 64;
+        params.set_audio_ctx(aligned.min(1500));
+    }
 
     let normalized_lang = normalize_lang(lang);
     params.set_language(normalized_lang);
     params.set_translate(false);
+    params.set_no_context(true);
+    params.set_no_timestamps(true);
     params.set_print_special(false);
     params.set_print_progress(false);
     params.set_print_realtime(false);
