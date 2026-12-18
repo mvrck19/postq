@@ -7,23 +7,33 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 
 enum WhisperModelSize {
+  turbo(
+    id: 'turbo',
+    label: 'Whisper Large-v3 Turbo (Best Greek)',
+    sizeLabel: '~988 MB',
+    repo: 'csukuangfj/sherpa-onnx-whisper-turbo',
+    featureDim: 128,
+  ),
   small(
     id: 'small',
-    label: 'Whisper Small (Best for Greek)',
+    label: 'Whisper Small (Good Greek)',
     sizeLabel: '~357 MB',
     repo: 'csukuangfj/sherpa-onnx-whisper-small',
+    featureDim: 80,
   ),
   base(
     id: 'base',
     label: 'Whisper Base (Balanced)',
     sizeLabel: '~152 MB',
     repo: 'csukuangfj/sherpa-onnx-whisper-base',
+    featureDim: 80,
   ),
   tiny(
     id: 'tiny',
     label: 'Whisper Tiny (Fast, English)',
     sizeLabel: '~103 MB',
     repo: 'csukuangfj/sherpa-onnx-whisper-tiny',
+    featureDim: 80,
   );
 
   const WhisperModelSize({
@@ -31,12 +41,14 @@ enum WhisperModelSize {
     required this.label,
     required this.sizeLabel,
     required this.repo,
+    required this.featureDim,
   });
 
   final String id;
   final String label;
   final String sizeLabel;
   final String repo;
+  final int featureDim;
 
   String get folderName => 'sherpa-onnx-whisper-$id';
   String get encoderFile => '$id-encoder.int8.onnx';
@@ -47,7 +59,7 @@ enum WhisperModelSize {
 /// Offline, on-device Whisper speech-to-text powered by sherpa_onnx.
 /// Audio never leaves the device.
 class LocalSttService extends ChangeNotifier {
-  WhisperModelSize _selectedModel = WhisperModelSize.small;
+  WhisperModelSize _selectedModel = WhisperModelSize.turbo;
   bool _isModelReady = false;
   bool _isDownloading = false;
   double _downloadProgress = 0.0;
@@ -188,10 +200,15 @@ class LocalSttService extends ChangeNotifier {
       return '';
     }
 
+    final featureDim = model.featureDim;
     return Isolate.run(() {
       sherpa.initBindings();
       final recognizer = sherpa.OfflineRecognizer(
         sherpa.OfflineRecognizerConfig(
+          feat: sherpa.FeatureConfig(
+            sampleRate: 16000,
+            featureDim: featureDim,
+          ),
           model: sherpa.OfflineModelConfig(
             whisper: sherpa.OfflineWhisperModelConfig(
               encoder: encoder,
@@ -201,7 +218,7 @@ class LocalSttService extends ChangeNotifier {
             ),
             tokens: tokens,
             modelType: 'whisper',
-            numThreads: 2,
+            numThreads: 4,
           ),
         ),
       );

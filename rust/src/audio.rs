@@ -209,7 +209,8 @@ fn push_interleaved<T: Copy>(
 }
 
 fn encode_16khz_wav(samples: &[f32], src_rate: u32) -> Result<RecordedAudio> {
-    let resampled = resample_linear(samples, src_rate, TARGET_SAMPLE_RATE);
+    let mut resampled = resample_linear(samples, src_rate, TARGET_SAMPLE_RATE);
+    normalize_peak(&mut resampled, 0.80, 0.005);
     let duration_ms = ((resampled.len() as u64 * 1000) / TARGET_SAMPLE_RATE as u64)
         .max(500) as u32;
 
@@ -236,6 +237,25 @@ fn encode_16khz_wav(samples: &[f32], src_rate: u32) -> Result<RecordedAudio> {
         wav_bytes: cursor.into_inner(),
         duration_ms,
     })
+}
+
+/// Gently peak-normalize quiet microphone recordings so Whisper receives clear speech levels
+/// without amplifying pure background silence.
+fn normalize_peak(samples: &mut [f32], target_peak: f32, noise_floor: f32) {
+    let mut peak = 0.0f32;
+    for &s in samples.iter() {
+        let a = s.abs();
+        if a > peak {
+            peak = a;
+        }
+    }
+    if peak < noise_floor || peak >= target_peak {
+        return;
+    }
+    let gain = (target_peak / peak).min(12.0);
+    for s in samples.iter_mut() {
+        *s = (*s * gain).clamp(-1.0, 1.0);
+    }
 }
 
 fn resample_linear(samples: &[f32], src_rate: u32, dst_rate: u32) -> Vec<f32> {
